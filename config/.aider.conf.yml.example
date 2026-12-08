@@ -18,3 +18,5 @@ map-tokens: 1024
 auto-lint: false
 # give up on a hung request after 90 s instead of waiting for minutes
 timeout: 90
+# required for the mid-run fallbacks in .aider.model.settings.yml (litellm limitation)
+stream: false

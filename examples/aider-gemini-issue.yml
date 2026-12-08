@@ -1,0 +1,58 @@
+# Example GitHub Actions workflow: let Aider + free Gemini work on an issue
+# unattended and open a pull request. Copy to .github/workflows/ in your repo.
+#
+# Setup (once):
+#   1. Repo Settings > Secrets and variables > Actions > New repository secret:
+#      GEMINI_API_KEY = your Google AI Studio key.
+#   2. Repo Settings > Actions > General > Workflow permissions:
+#      "Read and write" + "Allow GitHub Actions to create and approve pull requests".
+#   3. Create a label named "gemini".
+# Use: add the "gemini" label to an issue. Only the repo owner can trigger it,
+# because the issue text becomes the prompt of an agent with write access.
+# Free on public repositories (GitHub-hosted runners are free there).
+name: aider-gemini
+on:
+  issues:
+    types: [labeled]
+permissions:
+  contents: write
+  pull-requests: write
+jobs:
+  aider:
+    if: github.event.label.name == 'gemini' && github.event.sender.login == github.repository_owner
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install aider-chat
+      - name: Pick a working Gemini model and run Aider
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          ISSUE_TITLE: ${{ github.event.issue.title }}
+          ISSUE_BODY: ${{ github.event.issue.body }}
+          GEMINI_MODELS: gemini-3-flash-preview gemini-3.5-flash-lite
+        run: |
+          curl -fsSL -o /tmp/gemini-common.sh https://raw.githubusercontent.com/akosjuhaszme/aider-gemini-free-tier-fix/main/scripts/gemini-common.sh
+          curl -fsSL -o /tmp/aider-gemini.sh  https://raw.githubusercontent.com/akosjuhaszme/aider-gemini-free-tier-fix/main/scripts/aider-gemini.sh
+          git config user.name  "aider-gemini[bot]"
+          git config user.email "aider-gemini@users.noreply.github.com"
+          git checkout -b "aider/issue-${{ github.event.issue.number }}"
+          printf '%s\n\n%s\n' "$ISSUE_TITLE" "$ISSUE_BODY" > /tmp/task.md
+          # mid-run fallbacks: on 503/429 the same request moves to the next model
+          curl -fsSL -o /tmp/model-settings.yml https://raw.githubusercontent.com/akosjuhaszme/aider-gemini-free-tier-fix/main/config/.aider.model.settings.yml.example
+          bash /tmp/aider-gemini.sh --yes-always --no-auto-lint --map-tokens 1024 \
+            --no-stream --model-settings-file /tmp/model-settings.yml \
+            --message-file /tmp/task.md
+      - name: Open pull request
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if git diff --quiet origin/${{ github.event.repository.default_branch }}...HEAD; then
+            echo "Aider made no commits."; exit 0
+          fi
+          git push -u origin HEAD
+          gh pr create --draft --fill \
+            --body "Draft by Aider + Gemini for #${{ github.event.issue.number }}. Review carefully before merging."
