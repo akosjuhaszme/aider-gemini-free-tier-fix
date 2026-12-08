@@ -1,0 +1,22 @@
+# Example ~/.aider.model.settings.yml (Windows: %USERPROFILE%\.aider.model.settings.yml)
+# Aider also picks this file up from the git repo root or the current folder.
+#
+# Mid-run model switching: if the model Aider is using returns 503 (overloaded),
+# 429 (quota) or another error, litellm immediately retries THE SAME REQUEST on
+# the next model in `fallbacks`, in order. Every model has its own free-tier
+# quota pool, so the daily limits of all listed models effectively add up.
+#
+# "aider/extra_params" applies to every model Aider uses (main and weak model).
+#
+# IMPORTANT: fallbacks only work with streaming turned off. With streaming on,
+# litellm fails with "'AsyncStream' object is not an iterator" (litellm bug as of
+# aider 0.86.2). Put `stream: false` in ~/.aider.conf.yml or pass --no-stream.
+- name: aider/extra_params
+  extra_params:
+    # don't hammer an overloaded model; move on to the next one right away
+    num_retries: 0
+    fallbacks:
+      - gemini/gemini-3-flash-preview
+      - gemini/gemini-3.7-flash
+      - gemini/gemini-3.5-flash-lite
+      - gemini/gemini-3.1-flash-lite

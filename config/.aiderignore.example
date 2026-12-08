@@ -1,0 +1,8 @@
+# Copy to .aiderignore in your repo root. Keep big/vendored/generated files out
+# of the prompt so one request never blows the 250k tokens/minute free limit.
+third_party/
+vendor/
+build/
+dist/
+*.min.js
+*.lock

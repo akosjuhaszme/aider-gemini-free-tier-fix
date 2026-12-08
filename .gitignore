@@ -2,3 +2,5 @@
 *.key
 .aider*
 !.aider.conf.yml.example
+!config/.aider.model.settings.yml.example
+!config/.aiderignore.example
