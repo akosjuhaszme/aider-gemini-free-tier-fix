@@ -1,0 +1,111 @@
+# How to fix: Aider + Gemini free tier keeps failing with 503 "high demand" / 429 quota
+
+*[Magyar összefoglaló lent ↓](#magyarul)*
+
+If you use [Aider](https://aider.chat) with a free **Google AI Studio** (Gemini API) key and every request ends in a wall of:
+
+```
+litellm.ServiceUnavailableError: GeminiException - {
+  "code": 503,
+  "message": "This model is currently experiencing high demand. Spikes in demand are usually temporary. Please try again later.",
+  "status": "UNAVAILABLE"
+}
+The API provider's servers are down or overloaded.
+Retrying in 8.0 seconds...
+litellm.RateLimitError: ... "code": 429, "status": "RESOURCE_EXHAUSTED" ...
+  "quotaId": "GenerateRequestsPerMinutePerProjectPerModel-FreeTier", "quotaValue": "5"
+```
+
+...this repo explains why and gives you a small launcher that just works.
+
+## What is actually going on
+
+Observed in December 2026 (Aider 0.86.2, Gemini API v1beta, free tier):
+
+1. **The 503 is the root cause.** The bigger flash models (`gemini-3.8-flash`, `gemini-3.7-flash`, `gemini-3.6-flash`, `gemini-3.5-flash`, `gemini-flash-latest`) are often overloaded for free-tier traffic. They either return 503 within 2 s or **don't answer at all** (the request hangs for minutes).
+2. **The 429 is mostly a side effect.** Aider (through litellm) retries after 1, 2, 4, 8, 16, 32 s. Those retries burn through the free limit of **5 requests per minute per model**, so you end up with 429 `RESOURCE_EXHAUSTED` on top of the 503s.
+3. **Daily caps are tiny on the strong models.** `gemini-3.8-flash` allows about **20 requests per day** on the free tier (`GenerateRequestsPerDayPerProjectPerModel-FreeTier`, limit 20). One Aider task can easily use 10-20 requests. Pro models run out even faster (we saw a ~12 h `retryDelay`).
+4. **Input tokens are capped too:** 250,000 input tokens per minute per model (`GenerateContentInputTokensPerModelPerMinute-FreeTier`). A big repo map plus many `/add`-ed files can exceed it.
+5. **Aliases hide the real model.** For example `gemini-3.5-flash` was billed as `gemini-3.6-flash`, and `gemini-flash-lite-latest` resolves to `gemini-3.5-flash-lite`. Check `quotaDimensions.model` in the error.
+6. **Old models are gone for new users.** `gemini-2.5-flash` and `gemini-2.5-flash-lite` return 404 `NOT_FOUND`: "no longer available to new users".
+
+What answered reliably at the same time: **`gemini-3.5-flash-lite`** (< 1 s), **`gemini-3-flash-preview`** (~1 s) and `gemini-3.1-flash-lite` (slow but OK).
+
+The model line-up changes often. Run the probe below to see what works for *your* key *today*.
+
+## The fix
+
+### 1. Diagnose (optional, sends no code)
+
+```powershell
+$env:GEMINI_API_KEY = '<your key>'   # or set it once with: setx GEMINI_API_KEY "<your key>"
+.\scripts\probe-models.ps1                 # list flash models + one "Reply with OK" per model
+.\scripts\probe-models.ps1 -ListOnly       # just list the models your key can see
+```
+
+The same check with curl (macOS/Linux):
+
+```bash
+curl -s -H "x-goog-api-key: $GEMINI_API_KEY" -H 'Content-Type: application/json' \
+  -d '{"contents":[{"parts":[{"text":"Reply with OK"}]}]}' \
+  https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent
+```
+
+### 2. Use a model that answers, with a timeout
+
+Copy [`config/.aider.conf.yml.example`](config/.aider.conf.yml.example) to `~/.aider.conf.yml` (Windows: `%USERPROFILE%\.aider.conf.yml`). In short:
+
+```yaml
+model: gemini/gemini-3.5-flash-lite
+weak-model: gemini/gemini-3.1-flash-lite
+edit-format: diff
+map-tokens: 1024
+timeout: 90
+```
+
+### 3. Or let a launcher pick the best model that's up right now (Windows PowerShell)
+
+[`scripts/aider-gemini.ps1`](scripts/aider-gemini.ps1) sends one tiny "Reply with OK" request to each candidate in order (`gemini-3.8-flash`, `gemini-3-flash-preview`, `gemini-3.7-flash`, `gemini-3.5-flash-lite`). It stops at the first HTTP 200 and starts `aider --model gemini/<that model>`, passing all your other arguments through. A model that times out (12 s), returns 503/404, or hits its quota (429, with the quota description printed) is skipped.
+
+```powershell
+mkdir $env:USERPROFILE\.aider -Force
+copy .\scripts\aider-gemini.ps1 $env:USERPROFILE\.aider\
+& "$env:USERPROFILE\.aider\aider-gemini.ps1" -DryRun              # only probe, print the pick
+& "$env:USERPROFILE\.aider\aider-gemini.ps1" src\main.cpp          # probe, then start aider
+& "$env:USERPROFILE\.aider\aider-gemini.ps1" -Models gemini-3-flash-preview,gemini-3.5-flash-lite
+```
+
+Example output:
+
+```
+[skip] gemini-3.8-flash: HTTP 429 quota: Generate content requests per day limit exceeded on Free Tier. [GenerateRequestsPerDayPerProjectPerModel-FreeTier, limit 20]; retry in 154s
+[skip] gemini-3.7-flash: no answer within 12 s
+[ok]   gemini-3.5-flash-lite: HTTP 200 in 818 ms
+Picked model: gemini/gemini-3.5-flash-lite
+```
+
+The key is read from `GEMINI_API_KEY`: the current shell first, then the Windows *User* environment, because `setx` doesn't reach shells that are already open. It is never printed.
+
+If PowerShell refuses to run scripts: `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned`.
+
+### 4. Habits that help on the free tier
+
+- Keep the context small: `/add` only the files you need, `/drop` the rest, and keep `map-tokens` around 1024.
+- Save the strong model (3.8-flash, pro) for the hard step. Do the routine edits on the lite model.
+- Off-peak hours (European morning, US night) see far fewer 503s.
+- If you need it daily, enabling billing on the Google Cloud project raises the limits by orders of magnitude.
+
+## Magyarul
+
+**Hiba:** az Aider a Gemini free tierrel folyamatosan 503-as „high demand” és 429-es kvótahibákat kap.
+
+**Ok:** a nagy flash modellek (3.8, 3.7, 3.6, 3.5, flash-latest) a free tieren gyakran túlterheltek: 503-at adnak vagy nem válaszolnak. Az Aider gyors újrapróbálkozásai ezután kimerítik a percenkénti 5 kérés/modell keretet, ebből jön a 429. A gemini-3.8-flash napi kerete ráadásul csak kb. 20 kérés.
+
+**Megoldás:**
+1. Fő modellnek a `gemini/gemini-3.5-flash-lite` való, `timeout: 90`-nel (lásd `config/.aider.conf.yml.example`).
+2. Vagy indítsd az Aidert a `scripts/aider-gemini.ps1` szkripttel. Ez sorban kipróbálja a modelleket, és az első működővel indítja az Aidert. Teszteléshez: `-DryRun`.
+3. A `scripts/probe-models.ps1` megmutatja, mely modellek mennek ma a te kulcsoddal. Kódot nem küld el.
+
+## License
+
+MIT, see [LICENSE](LICENSE).
