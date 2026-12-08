@@ -88,6 +88,33 @@ The key is read from `GEMINI_API_KEY`: the current shell first, then the Windows
 
 If PowerShell refuses to run scripts: `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned`.
 
+### 3a. Switch models in the middle of a session (fallbacks)
+
+The launcher picks a good model at start-up, but a model can become overloaded or run out of its daily
+quota halfway through a task. Aider can switch automatically: copy
+[`config/.aider.model.settings.yml.example`](config/.aider.model.settings.yml.example) to
+`~/.aider.model.settings.yml` and set `stream: false` in `~/.aider.conf.yml`.
+
+```yaml
+- name: aider/extra_params        # applies to every model aider uses
+  extra_params:
+    num_retries: 0                # don't hammer a busy model
+    fallbacks:                    # tried in order when a request fails (503, 429, ...)
+      - gemini/gemini-3-flash-preview
+      - gemini/gemini-3.7-flash
+      - gemini/gemini-3.5-flash-lite
+      - gemini/gemini-3.1-flash-lite
+```
+
+When the current model answers 503 or 429, litellm resends **the same request** to the next model right away,
+instead of Aider's 1-2-4-8-16-32 s retries on the same model. Each model has its own free-tier quota, so the
+daily limits of the listed models effectively add up.
+
+`stream: false` (or `--no-stream`) is required: with streaming on, fallbacks fail with
+`'AsyncStream' object is not an iterator` (litellm, aider 0.86.2). The cost is that the answer appears at once
+instead of word by word. We checked the chain with Aider 0.86.2 against a mock server
+(503 → 429 → 200): one request went through all three models and Aider got the answer from the third.
+
 ### 3b. Same on macOS / Linux (bash + curl)
 
 ```bash
@@ -130,8 +157,9 @@ to your repo. Remember the free tier may use prompts for training, so use it on 
 1. Fő modellnek a `gemini/gemini-3.5-flash-lite` való, `timeout: 90`-nel (lásd `config/.aider.conf.yml.example`).
 2. Vagy indítsd az Aidert a `scripts/aider-gemini.ps1` szkripttel. Ez sorban kipróbálja a modelleket, és az első működővel indítja az Aidert. Teszteléshez: `-DryRun`.
 3. A `scripts/probe-models.ps1` megmutatja, mely modellek mennek ma a te kulcsoddal. Kódot nem küld el.
-4. macOS/Linux alatt ugyanez: `scripts/probe-models.sh` és `scripts/aider-gemini.sh`.
-5. Felügyelet nélküli munkához: az `examples/aider-gemini-issue.yml` GitHub Actions workflow-ban az Aider egy `gemini` címkés issue-n dolgozik, és draft PR-t nyit. Publikus repón ingyenes.
+4. Futás közbeni modellváltás: a `config/.aider.model.settings.yml.example` fájlt másold `~/.aider.model.settings.yml` néven, és a configba írd be: `stream: false`. Ha egy modell 503-at vagy 429-et ad, ugyanaz a kérés azonnal a következő modellhez megy, így a modellek napi keretei összeadódnak.
+5. macOS/Linux alatt ugyanez: `scripts/probe-models.sh` és `scripts/aider-gemini.sh`.
+6. Felügyelet nélküli munkához: az `examples/aider-gemini-issue.yml` GitHub Actions workflow-ban az Aider egy `gemini` címkés issue-n dolgozik, és draft PR-t nyit. Publikus repón ingyenes.
 
 ## License
 

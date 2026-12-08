@@ -41,7 +41,10 @@ jobs:
           git config user.email "aider-gemini@users.noreply.github.com"
           git checkout -b "aider/issue-${{ github.event.issue.number }}"
           printf '%s\n\n%s\n' "$ISSUE_TITLE" "$ISSUE_BODY" > /tmp/task.md
+          # mid-run fallbacks: on 503/429 the same request moves to the next model
+          curl -fsSL -o /tmp/model-settings.yml https://raw.githubusercontent.com/akosjuhaszme/aider-gemini-free-tier-fix/main/config/.aider.model.settings.yml.example
           bash /tmp/aider-gemini.sh --yes-always --no-auto-lint --map-tokens 1024 \
+            --no-stream --model-settings-file /tmp/model-settings.yml \
             --message-file /tmp/task.md
       - name: Open pull request
         env:
