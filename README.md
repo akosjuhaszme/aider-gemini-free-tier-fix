@@ -88,7 +88,32 @@ The key is read from `GEMINI_API_KEY`: the current shell first, then the Windows
 
 If PowerShell refuses to run scripts: `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned`.
 
+### 3b. Same on macOS / Linux (bash + curl)
+
+```bash
+bash scripts/probe-models.sh                                   # default candidates
+bash scripts/probe-models.sh gemini-3.8-flash gemini-3.5-flash-lite
+bash scripts/aider-gemini.sh --dry-run                         # only probe, print the pick
+bash scripts/aider-gemini.sh src/main.cpp                      # probe, then start aider
+GEMINI_MODELS="gemini-3-flash-preview gemini-3.5-flash-lite" bash scripts/aider-gemini.sh
+```
+
+`jq` is optional (nicer quota details). The key is passed to curl on stdin, so it doesn't show up in `ps`.
+
+### 3c. Unattended: let Gemini work on an issue in GitHub Actions (free on public repos)
+
+If you want Gemini to pick up work while you're away, run Aider in GitHub Actions instead of on your PC.
+[`examples/aider-gemini-issue.yml`](examples/aider-gemini-issue.yml) runs when **you** (the repo owner) add the
+`gemini` label to an issue. It picks a working model with `aider-gemini.sh`, lets Aider work on the issue text,
+and opens a **draft** pull request for you to review. Setup is in the comments at the top of the file
+(one repository secret `GEMINI_API_KEY`, Actions write permission, a `gemini` label).
+
+Only the owner can trigger it on purpose: the issue text becomes the prompt of an agent that can push
+to your repo. Remember the free tier may use prompts for training, so use it on public code only.
+
 ### 4. Habits that help on the free tier
+
+- Put big vendored/generated files in `.aiderignore` (see [`config/.aiderignore.example`](config/.aiderignore.example)) and avoid `--yes-always` on your PC: it let the model pull a 100k-token header into the chat for us, which hit the 250k tokens/minute cap in two requests.
 
 - Keep the context small: `/add` only the files you need, `/drop` the rest, and keep `map-tokens` around 1024.
 - Save the strong model (3.8-flash, pro) for the hard step. Do the routine edits on the lite model.
@@ -105,6 +130,8 @@ If PowerShell refuses to run scripts: `Set-ExecutionPolicy -Scope CurrentUser Re
 1. Fő modellnek a `gemini/gemini-3.5-flash-lite` való, `timeout: 90`-nel (lásd `config/.aider.conf.yml.example`).
 2. Vagy indítsd az Aidert a `scripts/aider-gemini.ps1` szkripttel. Ez sorban kipróbálja a modelleket, és az első működővel indítja az Aidert. Teszteléshez: `-DryRun`.
 3. A `scripts/probe-models.ps1` megmutatja, mely modellek mennek ma a te kulcsoddal. Kódot nem küld el.
+4. macOS/Linux alatt ugyanez: `scripts/probe-models.sh` és `scripts/aider-gemini.sh`.
+5. Felügyelet nélküli munkához: az `examples/aider-gemini-issue.yml` GitHub Actions workflow-ban az Aider egy `gemini` címkés issue-n dolgozik, és draft PR-t nyit. Publikus repón ingyenes.
 
 ## License
 
